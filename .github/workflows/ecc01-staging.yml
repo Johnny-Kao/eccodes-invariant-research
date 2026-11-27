@@ -1,0 +1,123 @@
+name: ECC-01 staging verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  STAGING_SHA: a381beddcefa46fa4aa35256466a3d6d841aa404
+  UPSTREAM_SHA: 04b75c3c835fb502b584a541cebdcaa23cc5a045
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out exact staging and upstream
+        run: |
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git cat-file -e "$STAGING_SHA^{commit}"
+          git merge-base --is-ancestor "$UPSTREAM_SHA" "$STAGING_SHA"
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+          git worktree add --detach "$RUNNER_TEMP/upstream" "$UPSTREAM_SHA"
+          git diff --check "$UPSTREAM_SHA" "$STAGING_SHA"
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gfortran libopenjp2-7-dev libpng-dev libnetcdf-dev
+      - name: Compile both versions
+        run: |
+          for src in "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/staging"; do
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_FORTRAN=ON -DENABLE_AEC=OFF -DENABLE_JPG=ON -DENABLE_JPG_LIBJASPER=OFF -DENABLE_JPG_LIBOPENJPEG=ON -DENABLE_PNG=ON -DENABLE_NETCDF=ON -DENABLE_EXAMPLES=ON -DENABLE_EXTRA_TESTS=ON -DENABLE_ECKIT_GEO=OFF -DENABLE_ECCODES_THREADS=ON
+            cmake --build "$src/build" -j 4
+          done
+      - name: Verify new test against both versions
+        run: |
+          for src in "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/staging"; do
+            (cd "$src/build/tests" && sh "$RUNNER_TEMP/staging/tests/grib_parameter_concept_lookup.sh")
+          done
+      - name: Download upstream fixtures
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/upstream/build" --output-on-failure -L download_data -j 6 --repeat until-pass:2
+          cp -R "$RUNNER_TEMP/upstream/build/data/." "$RUNNER_TEMP/staging/build/data/"
+      - name: Run both configured regression suites
+        env:
+          ECCODES_ECKIT_GEO: 0
+        run: |
+          mkdir -p regression-results
+          set +e
+          ctest --test-dir "$RUNNER_TEMP/upstream/build" --output-on-failure -LE download_data -j 4 --output-junit "$PWD/regression-results/upstream.xml" > regression-results/upstream.log 2>&1
+          a=$?
+          ctest --test-dir "$RUNNER_TEMP/staging/build" --output-on-failure -LE download_data -j 4 --output-junit "$PWD/regression-results/candidate.xml" > regression-results/candidate.log 2>&1
+          b=$?
+          set -e
+          tail -25 regression-results/upstream.log
+          tail -25 regression-results/candidate.log
+          # The one added test has already run against both versions above.
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          p="regression-results/candidate.xml"
+          tree=ET.parse(p)
+          matches=[]
+          for parent in tree.getroot().iter():
+              for child in list(parent):
+                  if child.tag=="testcase" and child.get("name")=="eccodes_t_grib_parameter_concept_lookup":
+                      assert child.find("failure") is None and child.find("error") is None and child.find("skipped") is None
+                      matches.append(child)
+                      parent.remove(child)
+          assert len(matches)==1, len(matches)
+          tree.write("regression-results/candidate-common.xml")
+          PY
+          python3 research/ecc01/compare_ctest.py regression-results/upstream.xml regression-results/candidate-common.xml
+          test "$a" = 0 && test "$b" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-regression
+          path: regression-results/
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out exact staging and upstream
+        run: |
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+          git worktree add --detach "$RUNNER_TEMP/upstream" "$UPSTREAM_SHA"
+      - name: Build both versions
+        run: |
+          for src in "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/staging"; do
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_FORTRAN=OFF -DENABLE_AEC=OFF -DENABLE_JPG=OFF -DENABLE_PNG=OFF -DENABLE_NETCDF=OFF -DENABLE_EXAMPLES=OFF -DENABLE_EXTRA_TESTS=OFF -DENABLE_ECKIT_GEO=OFF -DENABLE_ECCODES_THREADS=OFF
+            cmake --build "$src/build" --config Release --target grib_get grib_set grib_filter -j 4
+          done
+      - name: Native output comparison
+        run: python research/ecc01/staging_portable.py
+  style:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out exact staging
+        run: |
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+      - name: Check formatting with upstream pinned version
+        run: |
+          python3 -m pip install --disable-pip-version-check clang-format==23.1.1
+          cd "$RUNNER_TEMP/staging"
+          clang-format --version
+          git diff --name-only "$UPSTREAM_SHA" HEAD -- '*.cc' '*.h' | xargs clang-format -i
+          git diff --exit-code
