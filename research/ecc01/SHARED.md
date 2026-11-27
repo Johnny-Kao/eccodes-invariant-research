@@ -1,0 +1,5 @@
+# Shared index experiment (C)
+
+A = linear matching; B = original thread-local prototype; C = immutable index attached to the rule-list head and destroyed by the existing rule destructor. Same research binary, separate processes. A includes the extra internal pointer field and common matching refactor; not a pristine upstream binary. C uses the existing action lookup lock for publication, no new query lock. All variants keep original candidate scoring and order. The extra internal pointer is allocated per rule (including non-target tables); measure this overhead against the earlier unmodified-layout benchmark before considering staging.
+
+Test regular and pthread builds; CLI metadata, cold process, upstream fixtures/templates, and fixed total work with independent handles on 1/2/4/8/16 threads. Thread harness releases default context after joining workers. This does not establish that concurrent reset is supported, nor that context reinitialization works upstream. No full custom-definition matrix or non-Linux validation yet.

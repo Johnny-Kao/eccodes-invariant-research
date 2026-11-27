@@ -1,0 +1,42 @@
+name: ECC-01 shared index A B C
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: ['OFF', 'ON']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply shared index candidate
+        run: python3 research/ecc01/shared.py
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_FORTRAN=OFF -DENABLE_AEC=OFF -DENABLE_JPG=OFF -DENABLE_PNG=OFF -DENABLE_NETCDF=OFF -DENABLE_EXAMPLES=OFF -DENABLE_EXTRA_TESTS=OFF -DENABLE_ECKIT_GEO=OFF -DENABLE_ECCODES_THREADS=${{ matrix.threads }}
+          cmake --build build --target grib_get -j 4
+      - name: Download official fixtures
+        run: |
+          mkdir -p research-data
+          for f in reduced_gaussian_model_level.grib2 reduced_gaussian_surface.grib2 regular_latlon_surface.grib2 tigge_ecmwf.grib2 gfs.c255.grib2 reduced_gaussian_surface.grib1; do
+            curl -fLsS --retry 2 --max-time 90 "https://sites.ecmwf.int/repository/eccodes/test-data/data/$f" -o "research-data/$f"
+          done
+      - name: Build native threaded harness
+        if: matrix.threads == 'ON'
+        run: |
+          c++ -O2 -std=c++17 -pthread -I src/eccodes -I build/src/eccodes -I build/src -I build -I build/include research/ecc01/thread_test.cc -L build/lib -Wl,-rpath,"$PWD/build/lib" -leccodes -o ecc01-thread-test
+      - name: Differential and resource benchmark
+        env:
+          ECC01_THREADS: ${{ matrix.threads == 'ON' && '1' || '0' }}
+        run: |
+          set -o pipefail
+          python3 research/ecc01/abc.py | tee ecc01-abc.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecc01-abc-${{ matrix.threads }}
+          path: ecc01-abc.txt
