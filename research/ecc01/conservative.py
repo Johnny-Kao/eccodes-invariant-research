@@ -104,7 +104,7 @@ replace("grib_context.cc",'#include "grib_api_internal.h"','#include "grib_api_i
 replace("grib_context.cc","    DEFAULT_FILE_POOL_MAX_OPENED_FILES /* file_pool_max_opened_files */","    DEFAULT_FILE_POOL_MAX_OPENED_FILES, /* file_pool_max_opened_files */\n    nullptr                           /* concept_lookup_cache       */")
 replace("grib_context.cc","    for (i = 0; i < MAX_NUM_CONCEPTS; ++i) {","    delete c->concept_lookup_cache;\n    c->concept_lookup_cache = nullptr;\n\n    for (i = 0; i < MAX_NUM_CONCEPTS; ++i) {")
 
-replace("action/Concept.h","namespace eccodes::action","namespace eccodes { class ConceptLookupIndex; }\n\nnamespace eccodes::action")
+replace("action/Concept.h","namespace eccodes::action\n{","namespace eccodes { class ConceptLookupIndex; }\n\nnamespace eccodes::action\n{")
 replace("action/Concept.h","    grib_concept_value* get_concept(grib_handle* h);","    grib_concept_value* get_concept(grib_handle* h);\n    grib_concept_value* get_concept(grib_handle* h, const ConceptLookupIndex** lookup);")
 replace("action/Concept.h","grib_concept_value* action_concept_get_concept(grib_accessor* a);","grib_concept_value* action_concept_get_concept(grib_accessor* a);\ngrib_concept_value* action_concept_get_concept(grib_accessor* a, const eccodes::ConceptLookupIndex** lookup);")
 replace("action/Concept.cc",'#include "sync/Mutex.h"','#include "sync/Mutex.h"\n#include "ConceptLookupIndex.h"')
