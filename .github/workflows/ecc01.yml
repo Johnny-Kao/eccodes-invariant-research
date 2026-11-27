@@ -1,0 +1,38 @@
+name: ECC-01 native research
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify research base
+        run: git merge-base --is-ancestor 01fe372dc0f809b3eb13e4c89575879faeb0d623 HEAD
+        # checkout fetch-depth must include the pinned base
+      - name: Apply research-only prototype
+        run: python3 research/ecc01/prototype.py
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_FORTRAN=OFF -DENABLE_AEC=OFF -DENABLE_JPG=OFF -DENABLE_PNG=OFF -DENABLE_NETCDF=OFF -DENABLE_EXAMPLES=OFF -DENABLE_EXTRA_TESTS=OFF -DENABLE_ECKIT_GEO=OFF
+      - name: Build
+        run: cmake --build build --target grib_get -j 4
+      - name: Download selected official regression data
+        run: |
+          mkdir -p research-data
+          for f in reduced_gaussian_model_level.grib2 reduced_gaussian_surface.grib2 regular_latlon_surface.grib2 tigge_ecmwf.grib2 gfs.c255.grib2 reduced_gaussian_surface.grib1; do
+            curl -fLsS --retry 2 --max-time 90 "https://sites.ecmwf.int/repository/eccodes/test-data/data/$f" -o "research-data/$f"
+          done
+          sha256sum research-data/*
+      - name: Native differential test and repeated timing
+        run: |
+          set -o pipefail
+          python3 research/ecc01/benchmark.py | tee ecc01-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecc01-results
+          path: ecc01-results.txt
