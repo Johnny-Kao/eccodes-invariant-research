@@ -1,0 +1,53 @@
+name: ECC-01 conservative candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: ['OFF', 'ON']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prepare pristine upstream and candidate
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/upstream" 01fe372dc0f809b3eb13e4c89575879faeb0d623
+          python3 research/ecc01/conservative.py
+          git diff --check
+          git diff --stat
+      - name: Build upstream and candidate
+        run: |
+          for src in "$RUNNER_TEMP/upstream" "$PWD"; do
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_FORTRAN=OFF -DENABLE_AEC=OFF -DENABLE_JPG=OFF -DENABLE_PNG=OFF -DENABLE_NETCDF=OFF -DENABLE_EXAMPLES=OFF -DENABLE_EXTRA_TESTS=OFF -DENABLE_ECKIT_GEO=OFF -DENABLE_ECCODES_THREADS=${{ matrix.threads }}
+            cmake --build "$src/build" --target grib_get grib_set -j 4
+          done
+      - name: Download fixtures
+        run: |
+          mkdir -p research-data
+          for f in reduced_gaussian_model_level.grib2 reduced_gaussian_surface.grib2 regular_latlon_surface.grib2 tigge_ecmwf.grib2 gfs.c255.grib2 reduced_gaussian_surface.grib1; do
+            curl -fLsS --retry 2 --max-time 90 "https://sites.ecmwf.int/repository/eccodes/test-data/data/$f" -o "research-data/$f"
+          done
+      - name: Build threaded harnesses
+        if: matrix.threads == 'ON'
+        run: |
+          for src in "$RUNNER_TEMP/upstream" "$PWD"; do
+            c++ -O2 -std=c++17 -pthread -I "$src/src/eccodes" -I "$src/build/src/eccodes" -I "$src/build/src" -I "$src/build" -I "$src/build/include" research/ecc01/thread_test.cc -L "$src/build/lib" -Wl,-rpath,"$src/build/lib" -leccodes -o "$src/ecc01-thread-test"
+          done
+      - name: Compare pristine upstream and conservative candidate
+        env:
+          ECC01_THREADS: ${{ matrix.threads == 'ON' && '1' || '0' }}
+          ECC01_BASE: ${{ runner.temp }}/upstream
+        run: |
+          set -o pipefail
+          python3 research/ecc01/conservative_bench.py | tee ecc01-conservative.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecc01-conservative-${{ matrix.threads }}
+          path: ecc01-conservative.txt
