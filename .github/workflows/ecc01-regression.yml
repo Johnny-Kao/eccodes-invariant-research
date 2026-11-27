@@ -1,0 +1,52 @@
+name: ECC-01 upstream regression comparison
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prepare pristine and candidate
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/upstream" 01fe372dc0f809b3eb13e4c89575879faeb0d623
+          python3 research/ecc01/conservative.py
+          git diff --check
+      - name: Install optional codec and Fortran dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gfortran libopenjp2-7-dev libpng-dev libnetcdf-dev
+      - name: Configure and build both native test suites
+        run: |
+          for src in "$RUNNER_TEMP/upstream" "$PWD"; do
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_FORTRAN=ON -DENABLE_AEC=OFF -DENABLE_JPG=ON -DENABLE_JPG_LIBJASPER=OFF -DENABLE_JPG_LIBOPENJPEG=ON -DENABLE_PNG=ON -DENABLE_NETCDF=ON -DENABLE_EXAMPLES=ON -DENABLE_EXTRA_TESTS=ON -DENABLE_ECKIT_GEO=OFF -DENABLE_ECCODES_THREADS=ON
+            cmake --build "$src/build" -j 4
+          done
+      - name: Run upstream download fixtures
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/upstream/build" --output-on-failure -L download_data -j 6 --repeat until-pass:2
+          cp -R "$RUNNER_TEMP/upstream/build/data/." build/data/
+      - name: Run full configured CTest comparison
+        env:
+          ECCODES_ECKIT_GEO: 0
+        run: |
+          mkdir -p regression-results
+          set +e
+          ctest --test-dir "$RUNNER_TEMP/upstream/build" --output-on-failure -LE download_data -j 4 --output-junit "$PWD/regression-results/upstream.xml" > regression-results/upstream.log 2>&1
+          a=$?
+          ctest --test-dir build --output-on-failure -LE download_data -j 4 --output-junit "$PWD/regression-results/candidate.xml" > regression-results/candidate.log 2>&1
+          b=$?
+          set -e
+          tail -25 regression-results/upstream.log
+          tail -25 regression-results/candidate.log
+          python3 research/ecc01/compare_ctest.py regression-results/upstream.xml regression-results/candidate.xml
+          echo "CTest raw status: upstream=$a candidate=$b"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-comparison
+          path: regression-results/
