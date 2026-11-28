@@ -1,0 +1,104 @@
+name: ECC-01 Cppcheck parity and baseline
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  STAGING_SHA: ddc540bd48c93f3038ae4a5a03105194c5cf2fbb
+  UPSTREAM_SHA: 04b75c3c835fb502b584a541cebdcaa23cc5a045
+  CI_LANE: cppcheck
+  CI_PRESET: cppcheck
+  CI_CC: gcc-13
+  CI_CXX: g++-13
+jobs:
+  cppcheck:
+    runs-on: ubuntu-24.04
+    container:
+      image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch exact versions
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          for name in staging upstream; do
+            git config --global --add safe.directory "$RUNNER_TEMP/$name"
+          done
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+          git worktree add --detach "$RUNNER_TEMP/upstream" "$UPSTREAM_SHA"
+          test "$(git -C "$RUNNER_TEMP/staging" rev-parse HEAD)" = "$STAGING_SHA"
+          test "$(git -C "$RUNNER_TEMP/upstream" rev-parse HEAD)" = "$UPSTREAM_SHA"
+      - name: Build public dependency equivalents
+        run: bash research/ecc01/upstream_ci_deps.sh
+      - name: Compare actual upstream codec configuration and expanded configuration
+        run: |
+          set -euo pipefail
+          results="$GITHUB_WORKSPACE/cppcheck-results"
+          mkdir -p "$results"
+          cppcheck --version
+          todo="duplInheritedMember nullPointerRedundantCheck incorrectStringBooleanError arrayIndexOutOfBoundsCond uselessAssignmentPtrArg useInitializationList nullPointer memsetClassFloat signConversionCond preprocessorErrorDirective nullPointerArithmeticRedundantCheck legacyUninitvar invalidFunctionArg identicalConditionAfterEarlyExit"
+          suppress=()
+          for id in $todo; do suppress+=("--suppress=$id"); done
+          scan() {
+            local name="$1" version="$2" codec="$3"
+            local src="$RUNNER_TEMP/$version" build="$RUNNER_TEMP/cppcheck-$name"
+            local extra=() status=0
+            if [ "$codec" = absent ]; then
+              extra+=(-DCMAKE_DISABLE_FIND_PACKAGE_OpenJPEG=TRUE)
+            fi
+            cd "$src"
+            cmake --preset cppcheck -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_C_COMPILER="$(command -v gcc-13)" -DCMAKE_CXX_COMPILER="$(command -v g++-13)" \
+              -DENABLE_FORTRAN=OFF -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH" \
+              -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/install-$name" "${extra[@]}" 2>&1 | tee "$results/$name-configure.log"
+            for feature in AEC NETCDF ECCODES_THREADS EXTRA_TESTS; do
+              grep -F "Feature $feature enabled" "$results/$name-configure.log"
+            done
+            if [ "$codec" = absent ]; then
+              grep -F "HAVE_LIBOPENJPEG=0" "$results/$name-configure.log"
+            else
+              grep -F "HAVE_LIBOPENJPEG=1" "$results/$name-configure.log"
+            fi
+            cppcheck --project="$build/compile_commands.json" --file-filter="$src/src/*" \
+              --enable=warning,performance,portability --inline-suppr --suppress=missingIncludeSystem "${suppress[@]}" \
+              -j 4 --template=gcc --error-exitcode=1 --output-file="$results/$name.txt" || status=$?
+            cat "$results/$name.txt"
+            echo "$status" > "$results/$name.exit"
+            echo "CPPCHECK $name exit=$status"
+          }
+          # The actual upstream lint job has HAVE_LIBOPENJPEG=0. Keep the optional
+          # OpenJPEG check separately and require no additional findings vs baseline.
+          scan official-staging staging absent
+          scan expanded-upstream upstream present
+          scan expanded-staging staging present
+          python3 - "$results" <<'PY'
+          import sys, pathlib, re
+          from collections import Counter
+          p = pathlib.Path(sys.argv[1])
+          def status(name):
+              return int((p/(name+".exit")).read_text())
+          def report(name):
+              s = (p/(name+".txt")).read_text()
+              s = re.sub(r"/__w/_temp/(?:staging|upstream)/", "", s)
+              return Counter(line for line in s.splitlines() if line.strip())
+          a, b = report("expanded-upstream"), report("expanded-staging")
+          print("OFFICIAL_CONFIG_EXIT",status("official-staging"))
+          print("EXPANDED_BASELINE_EXIT",status("expanded-upstream"))
+          print("EXPANDED_CANDIDATE_EXIT",status("expanded-staging"))
+          print("NEW_DIAGNOSTIC_LINES",list((b-a).elements()))
+          print("REMOVED_DIAGNOSTIC_LINES",list((a-b).elements()))
+          assert status("official-staging")==0, "Official configuration fails"
+          assert not (b-a), "New expanded-configuration diagnostics"
+          assert status("expanded-upstream")==status("expanded-staging"), "Different expanded-configuration exit status"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cppcheck-parity-results
+          path: cppcheck-results/
