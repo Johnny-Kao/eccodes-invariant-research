@@ -13,6 +13,11 @@ if [ "$CI_LANE" = strict ] || [ "$CI_LANE" = clang-tidy ] || [ "$CI_LANE" = cppc
     type=Debug
 fi
 extra=()
+# The upstream Cppcheck job has HAVE_LIBOPENJPEG=0 (confirmed in run
+# 46089992102). The additional codec-enabled baseline comparison is separate.
+if [ "$CI_LANE" = cppcheck ]; then
+    extra+=(-DCMAKE_DISABLE_FIND_PACKAGE_OpenJPEG=TRUE)
+fi
 if [ "$CI_FORTRAN" = ON ]; then
     extra+=("-DCMAKE_Fortran_COMPILER=$(command -v gfortran-13)")
 fi
@@ -33,6 +38,7 @@ if [ "$CI_PRESET" = eckit-geo ]; then
     grep -F "Feature ECKIT_GEO enabled" "$RUNNER_TEMP/ecc01-configure.log"
 fi
 if [ "$CI_LANE" = cppcheck ]; then
+    grep -F "HAVE_LIBOPENJPEG=0" "$RUNNER_TEMP/ecc01-configure.log"
     todo="duplInheritedMember nullPointerRedundantCheck incorrectStringBooleanError arrayIndexOutOfBoundsCond uselessAssignmentPtrArg useInitializationList nullPointer memsetClassFloat signConversionCond preprocessorErrorDirective nullPointerArithmeticRedundantCheck legacyUninitvar invalidFunctionArg identicalConditionAfterEarlyExit"
     suppress=()
     for id in $todo; do suppress+=("--suppress=$id"); done

@@ -4,8 +4,8 @@ on:
 permissions:
   contents: read
 env:
-  STAGING_SHA: ddc540bd48c93f3038ae4a5a03105194c5cf2fbb
-  UPSTREAM_SHA: 04b75c3c835fb502b584a541cebdcaa23cc5a045
+  STAGING_SHA: a3212a4e66822bc0ff7b329605aaf3354ddc07d4
+  UPSTREAM_SHA: 78c5a08384c22f388f4c75825c0667c544250541
 jobs:
   pre-commit:
     runs-on: ubuntu-24.04
