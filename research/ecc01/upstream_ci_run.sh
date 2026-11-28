@@ -23,21 +23,15 @@ cmake --preset "$CI_PRESET" -S "$src" -B "$build" -G Ninja \
     -DENABLE_FORTRAN="$CI_FORTRAN" \
     -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON \
     -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH" \
-    -DCMAKE_INSTALL_PREFIX="$install" "${extra[@]}"
-# Confirm important features weren't silently disabled by a missing dependency.
-python3 - "$build/CMakeCache.txt" <<'PY'
-import sys
-from pathlib import Path
-cache = {}
-for line in Path(sys.argv[1]).read_text().splitlines():
-    if "=" in line and ":" in line.split("=",1)[0] and not line.startswith(("//","#")):
-        k, v = line.split("=",1)
-        cache[k.split(":",1)[0]] = v
-for k in ["ENABLE_EXTRA_TESTS","ENABLE_ECCODES_THREADS","ENABLE_AEC","ENABLE_NETCDF","ENABLE_FORTRAN","ENABLE_ECKIT_GEO","BUILD_SHARED_LIBS"]:
-    print(k, cache.get(k,"<not in cache>"))
-assert cache.get("ENABLE_AEC") == "ON", "AEC not enabled"
-assert cache.get("ENABLE_NETCDF") == "ON", "NetCDF not enabled"
-PY
+    -DCMAKE_INSTALL_PREFIX="$install" "${extra[@]}" 2>&1 | tee "$RUNNER_TEMP/ecc01-configure.log"
+# ecbuild may enable default features without an ENABLE_* cache entry.
+# Check the actual resolved features, not just explicit user cache overrides.
+for feature in AEC NETCDF ECCODES_THREADS EXTRA_TESTS; do
+    grep -F "Feature $feature enabled" "$RUNNER_TEMP/ecc01-configure.log"
+done
+if [ "$CI_PRESET" = eckit-geo ]; then
+    grep -F "Feature ECKIT_GEO enabled" "$RUNNER_TEMP/ecc01-configure.log"
+fi
 if [ "$CI_LANE" = cppcheck ]; then
     todo="duplInheritedMember nullPointerRedundantCheck incorrectStringBooleanError arrayIndexOutOfBoundsCond uselessAssignmentPtrArg useInitializationList nullPointer memsetClassFloat signConversionCond preprocessorErrorDirective nullPointerArithmeticRedundantCheck legacyUninitvar invalidFunctionArg identicalConditionAfterEarlyExit"
     suppress=()

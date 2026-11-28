@@ -1,0 +1,73 @@
+name: ECC-01 upstream CI environment pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  STAGING_SHA: ddc540bd48c93f3038ae4a5a03105194c5cf2fbb
+  UPSTREAM_SHA: 04b75c3c835fb502b584a541cebdcaa23cc5a045
+jobs:
+  native:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - name: clang18-eckit-geo
+            lane: build
+            preset: eckit-geo
+            cc: clang-18
+            cxx: clang++-18
+            fortran: 'OFF'
+            geo: '0'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-clang18@sha256:b49bf8ea537ea544c3f8dd4453cc233c9ad154ee5233849f09148414dcafe1c0
+          - name: gcc13-strict
+            lane: strict
+            preset: strict
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+    env:
+      CI_LANE: ${{ matrix.lane }}
+      CI_PRESET: ${{ matrix.preset }}
+      CI_CC: ${{ matrix.cc }}
+      CI_CXX: ${{ matrix.cxx }}
+      CI_FORTRAN: ${{ matrix.fortran }}
+      CI_GEO_ENV: ${{ matrix.geo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch exact staging commit
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$RUNNER_TEMP/staging"
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+          test "$(git -C "$RUNNER_TEMP/staging" rev-parse HEAD)" = "$STAGING_SHA"
+      - name: Build public dependency equivalents
+        run: bash research/ecc01/upstream_ci_deps.sh
+      - name: Run upstream preset and native test or lint commands
+        run: bash research/ecc01/upstream_ci_run.sh
+      - name: Collect native diagnostics from container
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ecc01-ci-results"
+          for file in "$RUNNER_TEMP/ecc01-configure.log" "$RUNNER_TEMP/ecc01-build/Testing/Temporary/LastTest.log" "$RUNNER_TEMP/ecc01-build/ctest.xml" "$RUNNER_TEMP/ecc01-build/build.log" "$RUNNER_TEMP/ecc01-build/clang-tidy.log" "$RUNNER_TEMP/ecc01-build/cppcheck.txt" "$RUNNER_TEMP/ecc01-build/CMakeCache.txt"; do
+            if [ -f "$file" ]; then cp "$file" "$GITHUB_WORKSPACE/ecc01-ci-results/"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-ci-${{ matrix.name }}
+          path: ecc01-ci-results/

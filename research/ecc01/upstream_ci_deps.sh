@@ -11,7 +11,7 @@ export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/lib64/pkgconfig:$(printenv
 asroot=()
 if [ "$(id -u)" != 0 ]; then asroot=(sudo); fi
 "${asroot[@]}" apt-get update -qq
-"${asroot[@]}" apt-get install -y --no-install-recommends ninja-build pkg-config libhdf5-dev zlib1g-dev libcurl4-openssl-dev libopenjp2-7-dev libpng-dev libssl-dev liblz4-dev libeigen3-dev libxxhash-dev uuid-dev libbz2-dev libzip-dev libproj-dev libshp-dev libsnappy-dev libncurses-dev liblapack-dev libxml2-dev
+"${asroot[@]}" apt-get install -y --no-install-recommends ninja-build pkg-config libhdf5-dev zlib1g-dev libcurl4-openssl-dev libopenjp2-7-dev libpng-dev libssl-dev liblz4-dev libeigen3-dev libxxhash-dev uuid-dev libbz2-dev libzip-dev zipcmp zipmerge ziptool libproj-dev libshp-dev libsnappy-dev libncurses-dev liblapack-dev libxml2-dev
 if [ "$CI_LANE" = cppcheck ]; then
     "${asroot[@]}" apt-get install -y --no-install-recommends cppcheck
 fi

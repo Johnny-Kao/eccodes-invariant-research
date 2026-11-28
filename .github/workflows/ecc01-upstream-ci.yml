@@ -151,14 +151,15 @@ jobs:
         run: bash research/ecc01/upstream_ci_deps.sh
       - name: Run upstream preset and native test or lint commands
         run: bash research/ecc01/upstream_ci_run.sh
+      - name: Collect native diagnostics from container
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ecc01-ci-results"
+          for file in "$RUNNER_TEMP/ecc01-configure.log" "$RUNNER_TEMP/ecc01-build/Testing/Temporary/LastTest.log" "$RUNNER_TEMP/ecc01-build/ctest.xml" "$RUNNER_TEMP/ecc01-build/build.log" "$RUNNER_TEMP/ecc01-build/clang-tidy.log" "$RUNNER_TEMP/ecc01-build/cppcheck.txt" "$RUNNER_TEMP/ecc01-build/CMakeCache.txt"; do
+            if [ -f "$file" ]; then cp "$file" "$GITHUB_WORKSPACE/ecc01-ci-results/"; fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: upstream-ci-${{ matrix.name }}
-          path: |
-            ${{ runner.temp }}/ecc01-build/Testing/Temporary/LastTest.log
-            ${{ runner.temp }}/ecc01-build/ctest.xml
-            ${{ runner.temp }}/ecc01-build/build.log
-            ${{ runner.temp }}/ecc01-build/clang-tidy.log
-            ${{ runner.temp }}/ecc01-build/cppcheck.txt
-            ${{ runner.temp }}/ecc01-build/CMakeCache.txt
+          path: ecc01-ci-results/
