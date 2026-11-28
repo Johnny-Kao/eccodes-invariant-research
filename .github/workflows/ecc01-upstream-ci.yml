@@ -1,0 +1,161 @@
+name: ECC-01 upstream CI parity (public dependencies)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  STAGING_SHA: ddc540bd48c93f3038ae4a5a03105194c5cf2fbb
+  UPSTREAM_SHA: 04b75c3c835fb502b584a541cebdcaa23cc5a045
+jobs:
+  pre-commit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch exact staging commit
+        run: |
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+      - name: Run upstream local hooks
+        run: |
+          python3 -m pip install --disable-pip-version-check pre-commit
+          cd "$RUNNER_TEMP/staging"
+          # The two remote CI hooks query ECMWF's approval and result state.
+          # They are not local source lint and cannot run before an upstream PR.
+          SKIP=check-ci-approval,check-ci-result pre-commit run --from-ref "$UPSTREAM_SHA" --to-ref HEAD --show-diff-on-failure
+          git diff --exit-code
+          git diff --check "$UPSTREAM_SHA" HEAD
+  native:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - name: gcc13-default
+            lane: build
+            preset: ci
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+          - name: clang18-default
+            lane: build
+            preset: ci
+            cc: clang-18
+            cxx: clang++-18
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-clang18@sha256:b49bf8ea537ea544c3f8dd4453cc233c9ad154ee5233849f09148414dcafe1c0
+          - name: gcc13-static
+            lane: build
+            preset: static
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+          - name: gcc13-eckit-geo
+            lane: build
+            preset: eckit-geo
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+          - name: clang18-eckit-geo
+            lane: build
+            preset: eckit-geo
+            cc: clang-18
+            cxx: clang++-18
+            fortran: 'OFF'
+            geo: '0'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-clang18@sha256:b49bf8ea537ea544c3f8dd4453cc233c9ad154ee5233849f09148414dcafe1c0
+          - name: gcc13-fortran
+            lane: build
+            preset: ci
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'ON'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+          - name: gcc13-strict
+            lane: strict
+            preset: strict
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+          - name: clang18-strict
+            lane: strict
+            preset: strict
+            cc: clang-18
+            cxx: clang++-18
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-clang18@sha256:b49bf8ea537ea544c3f8dd4453cc233c9ad154ee5233849f09148414dcafe1c0
+          - name: clang18-tidy
+            lane: clang-tidy
+            preset: clang-tidy
+            cc: clang-18
+            cxx: clang++-18
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-clang18@sha256:b49bf8ea537ea544c3f8dd4453cc233c9ad154ee5233849f09148414dcafe1c0
+          - name: gcc13-cppcheck
+            lane: cppcheck
+            preset: cppcheck
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13@sha256:b1bc3346300abececad3a13cdc8d8e231e1e4767dd898c2e7dfdaa0a011d071b
+          - name: rust190
+            lane: rust
+            preset: ci
+            cc: gcc-13
+            cxx: g++-13
+            fortran: 'OFF'
+            geo: '1'
+            image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-gcc13-gfortran13-boost-qt6-rust1.90@sha256:a01d36e6209afff98c310cc82e4b28d5d04fa913bf81754c39509fde12e56c53
+    env:
+      CI_LANE: ${{ matrix.lane }}
+      CI_PRESET: ${{ matrix.preset }}
+      CI_CC: ${{ matrix.cc }}
+      CI_CXX: ${{ matrix.cxx }}
+      CI_FORTRAN: ${{ matrix.fortran }}
+      CI_GEO_ENV: ${{ matrix.geo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch exact staging commit
+        run: |
+          git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
+          git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+      - name: Build public dependency equivalents
+        run: bash research/ecc01/upstream_ci_deps.sh
+      - name: Run upstream preset and native test or lint commands
+        run: bash research/ecc01/upstream_ci_run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-ci-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/ecc01-build/Testing/Temporary/LastTest.log
+            ${{ runner.temp }}/ecc01-build/ctest.xml
+            ${{ runner.temp }}/ecc01-build/build.log
+            ${{ runner.temp }}/ecc01-build/clang-tidy.log
+            ${{ runner.temp }}/ecc01-build/cppcheck.txt
+            ${{ runner.temp }}/ecc01-build/CMakeCache.txt
