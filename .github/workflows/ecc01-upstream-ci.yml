@@ -142,8 +142,11 @@ jobs:
           fetch-depth: 0
       - name: Fetch exact staging commit
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$RUNNER_TEMP/staging"
           git fetch --no-tags https://github.com/Johnny-Kao/eccodes.git refs/heads/ecc01-parameter-concept-lookup
           git worktree add --detach "$RUNNER_TEMP/staging" "$STAGING_SHA"
+          test "$(git -C "$RUNNER_TEMP/staging" rev-parse HEAD)" = "$STAGING_SHA"
       - name: Build public dependency equivalents
         run: bash research/ecc01/upstream_ci_deps.sh
       - name: Run upstream preset and native test or lint commands
